@@ -1,6 +1,6 @@
 # Sign-in Form Test
 
-A React sign-in form application with TypeScript, React Query, and MSW (Mock Service Worker) for API mocking.
+A React sign-in form application with TypeScript, React Query, MSW (Mock Service Worker) for API mocking, and Google Authenticator-style 2FA.
 
 ## Features
 
@@ -11,6 +11,7 @@ A React sign-in form application with TypeScript, React Query, and MSW (Mock Ser
 - ✅ Responsive design (desktop + mobile)
 - ✅ Comprehensive error handling
 - ✅ Loading states with spinner
+- ✅ Two-Factor Authentication (2FA) with Google Authenticator style
 - ✅ Success feedback
 
 ## Getting Started
@@ -44,63 +45,57 @@ src/
 ├── app/
 │   └── queryClient.ts   # React Query client configuration
 ├── components/
-│   └── AuthForm/
-│       ├── AuthForm.tsx # Main form component
-│       ├── AuthForm.css # Component styles
+│   ├── AuthForm/
+│   │   ├── AuthForm.tsx # Login form component
+│   │   ├── AuthForm.css # Login form styles
+│   │   └── index.ts     # Component exports
+│   └── TwoFactorForm/
+│       ├── TwoFactorForm.tsx # 2FA form component
+│       ├── TwoFactorForm.css # 2FA form styles
 │       └── index.ts     # Component exports
 ├── mocks/
 │   ├── browser.ts       # MSW browser setup
 │   └── handlers.ts      # MSW request handlers
 ├── pages/
-│   └── LoginPage.tsx    # Login page component
+│   └── LoginPage.tsx    # Login page with 2FA flow
 ├── App.tsx              # Main app component
 ├── main.tsx             # App entry point with MSW init
 └── index.css            # Global styles
 ```
 
+## Authentication Flow
+
+1. **Login Form** - User enters email and password
+2. **2FA Verification** - After successful login, user enters 6-digit code from Google Authenticator
+3. **Success** - User is fully authenticated
+
 ## Testing Different Scenarios
+
+### Login Scenarios
 
 The mock API supports various test scenarios based on the email used:
 
-### Successful Login
-- **Email:** `test@example.com`
-- **Password:** `password123`
-- **Result:** Successful login with JWT token
+| Email | Password | Result |
+|-------|----------|--------|
+| `test@example.com` | `password123` | Success → 2FA required |
+| `test@example.com` | `wrongpassword` | "Incorrect email or password." |
+| `notfound@example.com` | any | "User not found." |
+| `error@example.com` | any | "Server error. Please try again later." |
+| `slow@example.com` | `password123` | Success after 3s delay → 2FA required |
+| `timeout@example.com` | any | "Request timed out. Please try again." |
+| `offline@example.com` | any | "Connection problem. Please check your network." |
+| Any other email | any | "User not found." |
 
-### Invalid Credentials (401)
-- **Email:** `test@example.com`
-- **Password:** `wrongpassword` (any password except `password123`)
-- **Result:** "Incorrect email or password."
+### 2FA Verification Scenarios
 
-### User Not Found (404)
-- **Email:** `notfound@example.com`
-- **Password:** any
-- **Result:** "User not found."
+After successful login, use these codes to test different 2FA scenarios:
 
-### Server Error (500)
-- **Email:** `error@example.com`
-- **Password:** any
-- **Result:** "Server error. Please try again later."
-
-### Slow Response (3 seconds delay)
-- **Email:** `slow@example.com`
-- **Password:** `password123`
-- **Result:** Successful login after 3 second delay
-
-### Request Timeout
-- **Email:** `timeout@example.com`
-- **Password:** any
-- **Result:** "Request timed out. Please try again."
-
-### Network Error / Offline
-- **Email:** `offline@example.com`
-- **Password:** any
-- **Result:** "Connection problem. Please check your network."
-
-### Default (Invalid Credentials)
-- **Email:** any other email
-- **Password:** any
-- **Result:** "Incorrect email or password."
+| Code | Result |
+|------|--------|
+| `123456` | Success - Full authentication |
+| `000000` | "Verification session expired. Please login again." |
+| `999999` | Timeout - Request times out |
+| Any other | "Invalid verification code. Please try again." |
 
 ## API Endpoints
 
@@ -114,14 +109,16 @@ The mock API supports various test scenarios based on the email used:
 }
 ```
 
-**Success Response (200):**
+**Success Response (200) - Requires 2FA:**
 ```json
 {
-  "token": "fake-jwt-token",
+  "token": "",
   "user": {
     "id": 1,
     "email": "test@example.com"
-  }
+  },
+  "requires2FA": true,
+  "tempToken": "temp-token-123456789"
 }
 ```
 
@@ -151,19 +148,74 @@ The mock API supports various test scenarios based on the email used:
 }
 ```
 
+### POST /api/auth/verify-2fa
+
+**Request Body:**
+```json
+{
+  "tempToken": "temp-token-123456789",
+  "code": "123456"
+}
+```
+
+**Success Response (200):**
+```json
+{
+  "token": "fake-jwt-token-after-2fa",
+  "user": {
+    "id": 1,
+    "email": "test@example.com"
+  }
+}
+```
+
+**Error Responses:**
+
+401 - Invalid 2FA Code:
+```json
+{
+  "error": "invalid_2fa_code",
+  "message": "Invalid verification code. Please try again."
+}
+```
+
+401 - 2FA Expired:
+```json
+{
+  "error": "2fa_expired",
+  "message": "2FA session has expired. Please login again."
+}
+```
+
 ## Form Validation
 
+### Login Form
 - **Email:** Required, must be valid email format
 - **Password:** Required
 - **Submit Button:** Disabled until form is valid
 
+### 2FA Form
+- **Code:** 6 digits required
+- **Submit Button:** Disabled until all 6 digits entered
+- Supports paste functionality
+- Auto-focuses next input on digit entry
+
 ## Error Messages Mapping
 
+### Login Errors
 | API Error | UI Message |
 |-----------|------------|
 | 401 (invalid_credentials) | "Incorrect email or password." |
 | 404 (user_not_found) | "User not found." |
 | 500 (server_error) | "Server error. Please try again later." |
+| Network error | "Connection problem. Please check your network." |
+| Timeout | "Request timed out. Please try again." |
+
+### 2FA Errors
+| API Error | UI Message |
+|-----------|------------|
+| invalid_2fa_code | "Invalid verification code. Please try again." |
+| 2fa_expired | "Verification session expired. Please login again." |
 | Network error | "Connection problem. Please check your network." |
 | Timeout | "Request timed out. Please try again." |
 
